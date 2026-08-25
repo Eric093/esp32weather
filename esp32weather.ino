@@ -14,26 +14,28 @@
 #include "windIcon.h"
 #include "humidIcon.h"
 #include "sunsetIcon.h"
-#include "arialFont.h" 
+#include "arialFont.h"
 #include "timeFont.h" // you must keep all the .h file in the same folder
                       // with esp32weather.ino file after extracting the zip file.
+#include "config.h"   // Wi-Fi + API credentials; copy config.h.example to config.h and fill it in
 
 TFT_eSPI tft = TFT_eSPI();
 TFT_eSprite timeSprite = TFT_eSprite(&tft);
 
-const char* ssid = "Livebox-94A0"; // put your wi-fi name
-const char* password = "REDACTED_WIFI_PASSWORD"; // put your wi-fi password
-const long timeZone = 1 * 3600; // enter your timezone i.e. GMT+6 
-const String apiKey = "REDACTED_API_KEY"; // enter your weather API key
+// ssid, password and apiKey now live in config.h (gitignored, not committed)
+const long timeZone = 2 * 3600; // enter your timezone i.e. GMT+6
 const String city = "Paris"; // enter city name
 
-String weatherMain = "";
-String weatherCondition = "";
+// Latest values fetched/formatted by getWeather(), read by updateWeatherUI()
+String weatherMain = "";       // OpenWeatherMap "main" category, used to pick the icon
+String weatherCondition = "";  // human-readable description shown on screen
 String windSpeed;
 String temperature;
 String humidity;
 String cloudPercentage;
 String sunsetTime = "";
+
+// Converts a wind bearing in degrees into an 8-point compass label
 String getDirection(int deg)
                              {
                   if (deg >= 337.5 || deg < 22.5)   return "N";
@@ -66,6 +68,7 @@ void setup() {
   tft.setRotation(0);
   tft.setSwapBytes(true);
   tft.fillScreen(TFT_BLACK); // MODIFIE -----------------------
+  // Off-screen sprite for the clock, so redrawing it every minute doesn't flicker/redraw the full screen
   timeSprite.createSprite(110,48);
   timeSprite.loadFont(timeFont);
   timeSprite.setTextColor(TFT_YELLOW, TFT_BLACK);
@@ -84,15 +87,16 @@ void setup() {
   //--------------------------------------- FIN MOFIF ---------------
   timeClient.begin();
   timeClient.update();
-  drawStaticUI();
-  getWeather();
-  updateWeatherUI();
-  lastWeatherUpdate = millis();
+  drawStaticUI();       // city name + title, drawn once
+  getWeather();         // first fetch
+  updateWeatherUI();    // first draw of the weather panel
+  lastWeatherUpdate = millis(); // baseline for the 5-minute refresh timer below
 }
 void loop() {
 timeClient.update();
 unsigned long epoch = timeClient.getEpochTime();
 int currentMinute = (epoch / 60) % 60;
+// Redraw the clock/date only when the minute actually changes (not every loop iteration)
 if (currentMinute != lastMinute) {
   lastMinute = currentMinute;
   time_t rawTime = epoch;
@@ -119,6 +123,7 @@ if (currentMinute != lastMinute) {
   tft.drawString(currentDay, 230, 105, 4);
   }
 
+  // Non-blocking timer: re-fetch weather every weatherInterval (5 min) instead of using delay()
   if (millis() - lastWeatherUpdate >= weatherInterval) {
     lastWeatherUpdate = millis();
     getWeather();
@@ -139,6 +144,7 @@ void updateWeatherUI() {
   tft.fillRect(0,135, 240, 110, TFT_BLACK);
   tft.fillRect(5,25, 120, 110, TFT_BLACK);
   tft.setTextDatum(TL_DATUM);
+  // Pick the weather icon from the OpenWeatherMap "main" category (fallback: haze)
   if (weatherMain == "Clear") {
     tft.pushImage(20,30, 100, 100, clearsky);
   }
@@ -178,6 +184,9 @@ void updateWeatherUI() {
   tft.setTextColor(0xdfe0, TFT_BLACK);
   tft.drawString(cloudPercentage, 160, 218, 2);
 }
+// Fetches current weather for `city` from OpenWeatherMap and updates the
+// global state variables. On any failure, previous values are left as-is,
+// so the UI keeps showing the last known-good data.
 void getWeather() {
   if (WiFi.status() != WL_CONNECTED) return;
   WiFiClient client;
@@ -187,7 +196,7 @@ void getWeather() {
       city +
       "&appid=" +
       apiKey +
-      "&units=metric";
+      "&units=metric"; // metric -> temp in C, wind speed in m/s
   http.begin(client, url);
   int httpCode = http.GET();
   if (httpCode == HTTP_CODE_OK) {
